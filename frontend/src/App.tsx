@@ -20,6 +20,8 @@ function Annotator({ onLogout }: { onLogout: () => void }) {
   const [image, setImage] =
     useState<File | null>(null);
 
+  const [leftOpen, setLeftOpen] = useState(true);
+  const [rightOpen, setRightOpen] = useState(true);
   const [imageUrl, setImageUrl] = useState("");
   const [dimensions, setDimensions] = useState("");
 
@@ -321,11 +323,33 @@ function Annotator({ onLogout }: { onLogout: () => void }) {
 
       {/* MAIN WORKSPACE */}
 
-      <main className="workspace">
+      <div className="layout-controls">
+        <button aria-expanded={leftOpen} onClick={() => setLeftOpen(v => !v)}>
+          {leftOpen ? "Hide Tools" : "Show Tools"}
+        </button>
+        <div className="quick-lesions" aria-label="Quick lesion selection">
+          {LESIONS.map(item => (
+            <button key={item.id} title={item.name}
+              aria-pressed={lesion === item.id}
+              className={lesion === item.id ? "selected" : ""}
+              style={{ color: item.color }}
+              onClick={() => selectLesion(item.id)}>{item.id}</button>
+          ))}
+        </div>
+        <button onClick={() => {
+          const open = !leftOpen && !rightOpen;
+          setLeftOpen(open);
+          setRightOpen(open);
+        }}>{leftOpen || rightOpen ? "Focus Mode" : "Restore Panels"}</button>
+        <button aria-expanded={rightOpen} onClick={() => setRightOpen(v => !v)}>
+          {rightOpen ? "Hide Layers" : "Show Layers"}
+        </button>
+      </div>
+      <main className={`workspace ${leftOpen ? "" : "left-collapsed"} ${rightOpen ? "" : "right-collapsed"}`}>
 
         {/* LEFT SIDEBAR */}
 
-        <aside className="sidebar">
+        <aside className="sidebar" hidden={!leftOpen}>
           <h2>Annotation Tools</h2>
 
           <div className="tool-list">
@@ -464,7 +488,7 @@ function Annotator({ onLogout }: { onLogout: () => void }) {
 
         {/* RIGHT SIDEBAR */}
 
-        <aside className="sidebar right-sidebar">
+        <aside className="sidebar right-sidebar" hidden={!rightOpen}>
           <h2>Lesion Layers</h2>
 
           {LESIONS.map((item, index) => (
