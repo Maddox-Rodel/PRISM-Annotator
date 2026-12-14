@@ -1,8 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import AnnotationCanvas, {
   LESIONS,
 } from "./AnnotationCanvas";
 
+import type { CanvasApi } from "./AnnotationCanvas";
+import { saveProject, openProject } from "./projectStorage";
 import Login from "./Login";
 import "./App.css";
 
@@ -19,6 +21,12 @@ const TOOLS = [
 function Annotator({ onLogout }: { onLogout: () => void }) {
   const [image, setImage] =
     useState<File | null>(null);
+
+  const canvasApi = useRef<CanvasApi | null>(null);
+  const [initialMasks, setInitialMasks] = useState<Record<string, HTMLImageElement> | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [download, setDownload] = useState<{url: string; name: string; file: File} | null>(null);
+  useEffect(() => () => { if (download) URL.revokeObjectURL(download.url); }, [download]);
 
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
@@ -84,6 +92,48 @@ function Annotator({ onLogout }: { onLogout: () => void }) {
   // ============================================================
   // LOGOUT
   // ============================================================
+
+  async function handleSave() {
+    if (!image || !canvasApi.current || busy) return;
+    setBusy(true);
+    try {
+      const masks = await canvasApi.current.snapshot();
+      const result = await saveProject(image, masks);
+      setDownload({ url: URL.createObjectURL(result.blob), name: result.name, file: new File([result.blob], result.name, { type: "application/zip" }) });
+    } catch (error) { window.alert(String(error)); }
+    finally { setBusy(false); }
+  }
+
+  async function handleShare() {
+    if (!download) return;
+    const data = { files: [download.file] };
+    if (!navigator.share || !navigator.canShare?.(data)) {
+      window.alert("File sharing is not supported by this browser. Try Download Project ZIP instead.");
+      return;
+    }
+    try {
+      await navigator.share(data);
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === "AbortError")) {
+        window.alert("Unable to share project: " + String(error));
+      }
+    }
+  }
+
+  async function handleOpen(file: File) {
+    if (busy || (image && !window.confirm("Replace the current project? Save your work first."))) return;
+    setBusy(true);
+    try {
+      const project = await openProject(file);
+      setInitialMasks(project.masks);
+      setImage(project.image);
+      setDimensions("");
+      setVisibleLayers({ MA: true, HE: true, EX: true, SE: true });
+      resetView();
+      setDownload(null);
+    } catch (error) { window.alert(String(error)); }
+    finally { setBusy(false); }
+  }
 
   async function handleLogout() {
     if (loggingOut) return;
@@ -276,6 +326,7 @@ function Annotator({ onLogout }: { onLogout: () => void }) {
             <input
               type="file"
               accept="image/jpeg,image/png"
+              disabled={busy}
               hidden
               onChange={(event) => {
                 const file =
@@ -295,6 +346,8 @@ function Annotator({ onLogout }: { onLogout: () => void }) {
                   return;
                 }
 
+                setInitialMasks(null);
+                setDownload(null);
                 setImage(file);
                 setDimensions("");
 
@@ -310,10 +363,24 @@ function Annotator({ onLogout }: { onLogout: () => void }) {
             />
           </label>
 
+          <label className="upload-button">
+            Open Project
+            <input type="file" accept=".zip,application/zip" hidden disabled={busy}
+              onChange={event => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void handleOpen(file); }} />
+          </label>
+          <button className="logout-button" disabled={!image || busy} onClick={handleSave}>
+            {busy ? "Working..." : "Save Project"}
+          </button>
+          {download && !busy && (
+            <>
+              <a className="upload-button" href={download.url} download={download.name}>Download Project ZIP</a>
+              <button className="logout-button" onClick={handleShare}>Share / Save to Files</button>
+            </>
+          )}
           <button
             className="logout-button"
             onClick={handleLogout}
-            disabled={loggingOut}
+            disabled={loggingOut || busy}
           >
             {loggingOut ? "Logging Out..." : "Log Out"}
           </button>
@@ -460,6 +527,8 @@ function Annotator({ onLogout }: { onLogout: () => void }) {
             <AnnotationCanvas
               key={imageUrl}
               imageUrl={imageUrl}
+              initialMasks={initialMasks}
+              canvasApi={canvasApi}
               lesion={lesion}
               tool={tool}
               brushSize={brushSize}
@@ -563,8 +632,8 @@ function Annotator({ onLogout }: { onLogout: () => void }) {
 
           <h2>Dataset Export</h2>
 
-          <button disabled>
-            Save Annotation
+          <button disabled={!image || busy} onClick={handleSave}>
+            Save Project
           </button>
 
           <button disabled>
@@ -572,7 +641,7 @@ function Annotator({ onLogout }: { onLogout: () => void }) {
           </button>
 
           <small>
-            Saving and export coming next.
+            Save Project prepares a ZIP in the header. Download it or use Share / Save to Files. TIFF export coming next.
           </small>
 
           <hr />

@@ -34,8 +34,12 @@ type Stroke = {
   maxY: number;
 };
 
+export type CanvasApi = { snapshot: () => Promise<Record<string, Blob>> };
+
 type Props = {
   imageUrl: string;
+  initialMasks: Record<string, HTMLImageElement> | null;
+  canvasApi: React.RefObject<CanvasApi | null>;
   lesion: string;
   tool: string;
   brushSize: number;
@@ -53,6 +57,8 @@ const MAX_HISTORY_BYTES = 128 * 1024 * 1024;
 
 export default function AnnotationCanvas({
   imageUrl,
+  initialMasks,
+  canvasApi,
   lesion,
   tool,
   brushSize,
@@ -128,6 +134,8 @@ export default function AnnotationCanvas({
       if (canvas) {
         canvas.width = width;
         canvas.height = height;
+        const mask = initialMasks?.[item.id];
+        if (mask) canvas.getContext("2d")?.drawImage(mask, 0, 0);
       }
     });
 
@@ -135,6 +143,27 @@ export default function AnnotationCanvas({
     redoStack.current = [];
     updateHistoryCounts();
   }
+
+  useEffect(() => {
+    canvasApi.current = {
+      async snapshot() {
+        if (!size.width || strokeRef.current) throw new Error("Finish drawing and wait for the image to load.");
+        const result: Record<string, Blob> = {};
+        // Start all encodes in the same turn to capture a consistent snapshot.
+        await Promise.all(LESIONS.map(item => new Promise<void>((resolve, reject) => {
+          const canvas = canvasRefs.current[item.id];
+          if (!canvas) { reject(new Error("Missing layer")); return; }
+          canvas.toBlob(blob => {
+            if (!blob) { reject(new Error("Mask encoding failed")); return; }
+            result[item.id] = blob;
+            resolve();
+          }, "image/png");
+        })));
+        return result;
+      },
+    };
+    return () => { canvasApi.current = null; };
+  }, [canvasApi, size.width]);
 
   function getContext(layer: string) {
     return canvasRefs.current[layer]?.getContext(
