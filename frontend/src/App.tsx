@@ -4,7 +4,7 @@ import AnnotationCanvas, {
 } from "./AnnotationCanvas";
 
 import type { CanvasApi } from "./AnnotationCanvas";
-import { saveProject, openProject } from "./projectStorage";
+import { saveProject, openProject, exportDataset } from "./projectStorage";
 import Login from "./Login";
 import "./App.css";
 
@@ -93,12 +93,13 @@ function Annotator({ onLogout }: { onLogout: () => void }) {
   // LOGOUT
   // ============================================================
 
-  async function handleSave() {
+  async function handleSave(dataset = false) {
     if (!image || !canvasApi.current || busy) return;
     setBusy(true);
+    setDownload(null);
     try {
       const masks = await canvasApi.current.snapshot();
-      const result = await saveProject(image, masks);
+      const result = await (dataset ? exportDataset(image, masks) : saveProject(image, masks));
       setDownload({ url: URL.createObjectURL(result.blob), name: result.name, file: new File([result.blob], result.name, { type: "application/zip" }) });
     } catch (error) { window.alert(String(error)); }
     finally { setBusy(false); }
@@ -108,14 +109,14 @@ function Annotator({ onLogout }: { onLogout: () => void }) {
     if (!download) return;
     const data = { files: [download.file] };
     if (!navigator.share || !navigator.canShare?.(data)) {
-      window.alert("File sharing is not supported by this browser. Try Download Project ZIP instead.");
+      window.alert("File sharing is not supported by this browser. Try the download link instead.");
       return;
     }
     try {
       await navigator.share(data);
     } catch (error) {
       if (!(error instanceof DOMException && error.name === "AbortError")) {
-        window.alert("Unable to share project: " + String(error));
+        window.alert("Unable to share ZIP: " + String(error));
       }
     }
   }
@@ -368,12 +369,12 @@ function Annotator({ onLogout }: { onLogout: () => void }) {
             <input type="file" accept=".zip,application/zip" hidden disabled={busy}
               onChange={event => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void handleOpen(file); }} />
           </label>
-          <button className="logout-button" disabled={!image || busy} onClick={handleSave}>
+          <button className="logout-button" disabled={!image || busy || !dimensions} onClick={() => void handleSave()}>
             {busy ? "Working..." : "Save Project"}
           </button>
           {download && !busy && (
             <>
-              <a className="upload-button" href={download.url} download={download.name}>Download Project ZIP</a>
+              <a className="upload-button" href={download.url} download={download.name}>{download.name.endsWith("_Dataset.zip") ? "Download Dataset ZIP" : "Download Project ZIP"}</a>
               <button className="logout-button" onClick={handleShare}>Share / Save to Files</button>
             </>
           )}
@@ -632,16 +633,16 @@ function Annotator({ onLogout }: { onLogout: () => void }) {
 
           <h2>Dataset Export</h2>
 
-          <button disabled={!image || busy} onClick={handleSave}>
+          <button disabled={!image || busy || !dimensions} onClick={() => void handleSave()}>
             Save Project
           </button>
 
-          <button disabled>
+          <button disabled={!image || busy || !dimensions} onClick={() => void handleSave(true)}>
             Export TIFF Masks
           </button>
 
           <small>
-            Save Project prepares a ZIP in the header. Download it or use Share / Save to Files. TIFF export coming next.
+            Save Project prepares a ZIP in the header. Download it or use Share / Save to Files. Export TIFF Masks prepares a separate dataset ZIP. Save again after editing.
           </small>
 
           <hr />
