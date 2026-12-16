@@ -437,3 +437,8 @@ kbd {
   .sidebar { padding: 10px; }
   .status-bar { flex-wrap: wrap; }
 }
+
+.dataset-nav { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:8px 12px; background:#172033; flex-shrink:0; }
+.dataset-nav button { width:auto; margin:0; }
+.dataset-nav select { flex:1; min-width:100px; max-width:100%; padding:8px; background:#293548; color:#e2e8f0; border:1px solid #475569; border-radius:6px; }
+.header-actions { flex-wrap:wrap; }

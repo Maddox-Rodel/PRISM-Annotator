@@ -38,6 +38,8 @@ export type CanvasApi = { snapshot: () => Promise<Record<string, Blob>> };
 
 type Props = {
   imageUrl: string;
+  locked: boolean;
+  onEdit: () => void;
   initialMasks: Record<string, HTMLImageElement> | null;
   canvasApi: React.RefObject<CanvasApi | null>;
   lesion: string;
@@ -57,6 +59,8 @@ const MAX_HISTORY_BYTES = 128 * 1024 * 1024;
 
 export default function AnnotationCanvas({
   imageUrl,
+  locked,
+  onEdit,
   initialMasks,
   canvasApi,
   lesion,
@@ -333,6 +337,7 @@ export default function AnnotationCanvas({
   }
 
   function pushHistory(entry: HistoryEntry) {
+    onEdit();
     undoStack.current.push(entry);
     redoStack.current = [];
 
@@ -422,7 +427,7 @@ export default function AnnotationCanvas({
   }
 
   function undo() {
-    if (strokeRef.current) return;
+    if (locked || strokeRef.current) return;
 
     const entry = undoStack.current.pop();
     if (!entry) return;
@@ -435,12 +440,13 @@ export default function AnnotationCanvas({
       entry.y
     );
 
+    onEdit();
     redoStack.current.push(entry);
     updateHistoryCounts();
   }
 
   function redo() {
-    if (strokeRef.current) return;
+    if (locked || strokeRef.current) return;
 
     const entry = redoStack.current.pop();
     if (!entry) return;
@@ -453,6 +459,7 @@ export default function AnnotationCanvas({
       entry.y
     );
 
+    onEdit();
     undoStack.current.push(entry);
     updateHistoryCounts();
   }
@@ -487,6 +494,7 @@ export default function AnnotationCanvas({
   function handlePointerDown(
     event: PointerEvent<HTMLDivElement>
   ) {
+    if (locked) return;
     if (event.pointerType === "touch") {
       event.preventDefault();
       if (pointerId.current !== null) return;
@@ -556,6 +564,7 @@ export default function AnnotationCanvas({
       maxY: point.y,
     };
 
+    onEdit();
     strokeRef.current = stroke;
     pointerId.current = event.pointerId;
 
@@ -651,7 +660,7 @@ export default function AnnotationCanvas({
   }
 
   function clearLayer() {
-    if (strokeRef.current) return;
+    if (locked || strokeRef.current) return;
 
     const canvas = canvasRefs.current[lesion];
     const ctx = getContext(lesion);

@@ -4,7 +4,8 @@ import AnnotationCanvas, {
 } from "./AnnotationCanvas";
 
 import type { CanvasApi } from "./AnnotationCanvas";
-import { saveProject, openProject, exportDataset } from "./projectStorage";
+import { saveCollection, openCollection, exportCollection, decodeMasks, validateImage } from "./projectStorage";
+import type { DatasetImage } from "./projectStorage";
 import Login from "./Login";
 import "./App.css";
 
@@ -22,6 +23,9 @@ function Annotator({ onLogout }: { onLogout: () => void }) {
   const [image, setImage] =
     useState<File | null>(null);
 
+  const [items, setItems] = useState<DatasetImage[]>([]);
+  const [activeId, setActiveId] = useState("");
+  const lock = useRef(false);
   const canvasApi = useRef<CanvasApi | null>(null);
   const [initialMasks, setInitialMasks] = useState<Record<string, HTMLImageElement> | null>(null);
   const [busy, setBusy] = useState(false);
@@ -80,29 +84,62 @@ function Annotator({ onLogout }: { onLogout: () => void }) {
   // IMAGE LOADING
   // ============================================================
 
-  useEffect(() => {
-    if (!image) return;
+  useEffect(() => () => { if (imageUrl) URL.revokeObjectURL(imageUrl); }, [imageUrl]);
 
-    const url = URL.createObjectURL(image);
-    setImageUrl(url);
-
-    return () => URL.revokeObjectURL(url);
-  }, [image]);
+  async function capture() {
+    if (!activeId) return items;
+    if (!canvasApi.current || !dimensions) throw new Error("Wait for the image to load.");
+    const masks = await canvasApi.current.snapshot();
+    return items.map(item => item.id === activeId ? {...item,masks} : item);
+  }
+  async function activate(item: DatasetImage) {
+    const masks = await decodeMasks(item.masks);
+    setInitialMasks(masks);
+    setImage(item.image);
+    setImageUrl(URL.createObjectURL(item.image));
+    setActiveId(item.id);
+    setDimensions("");
+    setVisibleLayers({MA:true,HE:true,EX:true,SE:true});
+    resetView();
+  }
+  async function switchImage(id: string) {
+    if (lock.current || id === activeId) return;
+    lock.current = true; setBusy(true); setDownload(null);
+    try {
+      const next = await capture();
+      const item = next.find(item => item.id === id);
+      if (!item) throw new Error("Image not found.");
+      await activate(item); setItems(next);
+    } catch (error) { window.alert(String(error)); }
+    finally { lock.current = false; setBusy(false); }
+  }
+  async function addImages(files: File[]) {
+    if (!files.length || lock.current) return;
+    lock.current = true; setBusy(true); setDownload(null);
+    try {
+      if (items.length + files.length > 200) throw new Error("Maximum 200 images per project.");
+      const added: DatasetImage[] = [];
+      for (const image of files) { await validateImage(image); added.push({id:crypto.randomUUID(),image,masks:null}); }
+      if (!activeId) await activate(added[0]);
+      setItems(previous => [...previous,...added]);
+    } catch (error) { window.alert(String(error)); }
+    finally { lock.current = false; setBusy(false); }
+  }
 
   // ============================================================
   // LOGOUT
   // ============================================================
 
   async function handleSave(dataset = false) {
-    if (!image || !canvasApi.current || busy) return;
-    setBusy(true);
-    setDownload(null);
+    if (!image || lock.current) return;
+    if (dataset && !window.confirm("Export all images? Empty masks may be unreviewed. Verify all lesion categories before using this dataset for training.")) return;
+    lock.current = true; setBusy(true); setDownload(null);
     try {
-      const masks = await canvasApi.current.snapshot();
-      const result = await (dataset ? exportDataset(image, masks) : saveProject(image, masks));
-      setDownload({ url: URL.createObjectURL(result.blob), name: result.name, file: new File([result.blob], result.name, { type: "application/zip" }) });
+      const next = await capture(); setItems(next);
+      const result = await (dataset ? exportCollection(next) : saveCollection(next));
+      setDownload({url:URL.createObjectURL(result.blob),name:result.name,file:new File([result.blob],result.name,{type:"application/zip"})});
     } catch (error) { window.alert(String(error)); }
-    finally { setBusy(false); }
+    finally { lock.current = false; setBusy(false); }
   }
 
   async function handleShare() {
@@ -122,18 +159,13 @@ function Annotator({ onLogout }: { onLogout: () => void }) {
   }
 
   async function handleOpen(file: File) {
-    if (busy || (image && !window.confirm("Replace the current project? Save your work first."))) return;
-    setBusy(true);
+    if (lock.current || (image && !window.confirm("Replace the current project? Save your work first."))) return;
+    lock.current = true; setBusy(true);
     try {
-      const project = await openProject(file);
-      setInitialMasks(project.masks);
-      setImage(project.image);
-      setDimensions("");
-      setVisibleLayers({ MA: true, HE: true, EX: true, SE: true });
-      resetView();
-      setDownload(null);
+      const next = await openCollection(file);
+      await activate(next[0]); setItems(next); setDownload(null);
     } catch (error) { window.alert(String(error)); }
-    finally { setBusy(false); }
+    finally { lock.current = false; setBusy(false); }
   }
 
   async function handleLogout() {
@@ -322,46 +354,9 @@ function Annotator({ onLogout }: { onLogout: () => void }) {
           </span>
 
           <label className="upload-button">
-            Upload Image
-
-            <input
-              type="file"
-              accept="image/jpeg,image/png"
-              disabled={busy}
-              hidden
-              onChange={(event) => {
-                const file =
-                  event.target.files?.[0];
-
-                event.target.value = "";
-
-                if (!file) return;
-
-                if (
-                  image &&
-                  !window.confirm(
-                    "Loading another image will discard " +
-                    "your current unsaved annotations. Continue?"
-                  )
-                ) {
-                  return;
-                }
-
-                setInitialMasks(null);
-                setDownload(null);
-                setImage(file);
-                setDimensions("");
-
-                setVisibleLayers({
-                  MA: true,
-                  HE: true,
-                  EX: true,
-                  SE: true,
-                });
-
-                resetView();
-              }}
-            />
+            Add Images
+            <input type="file" accept="image/jpeg,image/png" multiple hidden disabled={busy}
+              onChange={event => { const files = Array.from(event.target.files ?? []); event.target.value = ""; void addImages(files); }} />
           </label>
 
           <label className="upload-button">
@@ -413,6 +408,15 @@ function Annotator({ onLogout }: { onLogout: () => void }) {
           {rightOpen ? "Hide Layers" : "Show Layers"}
         </button>
       </div>
+      {items.length > 0 && <div className="dataset-nav">
+        <button disabled={busy || !dimensions || items[0].id === activeId} onClick={() => void switchImage(items[items.findIndex(item => item.id === activeId)-1].id)}>Previous</button>
+        <select aria-label="Dataset image" value={activeId} disabled={busy || !dimensions} onChange={event => void switchImage(event.target.value)}>
+          {items.map((item,i) => <option key={item.id} value={item.id}>{i+1}. {item.image.name}</option>)}
+        </select>
+        <span>{items.findIndex(item => item.id === activeId)+1} / {items.length}</span>
+        <button disabled={busy || !dimensions || items[items.length-1].id === activeId} onClick={() => void switchImage(items[items.findIndex(item => item.id === activeId)+1].id)}>Next</button>
+        <button disabled={busy || !dimensions} onClick={() => void handleSave(true)}>Export Dataset</button>
+      </div>}
       <main className={`workspace ${leftOpen ? "" : "left-collapsed"} ${rightOpen ? "" : "right-collapsed"}`}>
 
         {/* LEFT SIDEBAR */}
@@ -475,7 +479,7 @@ function Annotator({ onLogout }: { onLogout: () => void }) {
           <h2>Image Settings</h2>
 
           <label>
-            Zoom: {zoom}%
+            Zoom: {Math.round(zoom)}%
 
             <input
               type="range"
@@ -529,6 +533,8 @@ function Annotator({ onLogout }: { onLogout: () => void }) {
               key={imageUrl}
               imageUrl={imageUrl}
               initialMasks={initialMasks}
+              locked={busy}
+              onEdit={() => setDownload(null)}
               canvasApi={canvasApi}
               lesion={lesion}
               tool={tool}
@@ -638,11 +644,11 @@ function Annotator({ onLogout }: { onLogout: () => void }) {
           </button>
 
           <button disabled={!image || busy || !dimensions} onClick={() => void handleSave(true)}>
-            Export TIFF Masks
+            Export All TIFF Masks
           </button>
 
           <small>
-            Save Project prepares a ZIP in the header. Download it or use Share / Save to Files. Export TIFF Masks prepares a separate dataset ZIP. Save again after editing.
+            Save Project prepares a ZIP in the header. Download it or use Share / Save to Files. Export All TIFF Masks prepares a separate dataset ZIP. Save again after editing.
           </small>
 
           <hr />
@@ -724,7 +730,7 @@ function Annotator({ onLogout }: { onLogout: () => void }) {
             : "Resolution: —"}
         </span>
 
-        <span>Zoom: {zoom}%</span>
+        <span>Zoom: {Math.round(zoom)}%</span>
 
         <span>Active Layer: {lesion}</span>
       </footer>
